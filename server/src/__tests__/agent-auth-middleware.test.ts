@@ -6,7 +6,9 @@ import {
   activityLog,
   agentApiKeys,
   agents,
+  authUsers,
   boardApiKeys,
+  companyMemberships,
   heartbeatRuns,
 } from "@paperclipai/db";
 import { actorMiddleware } from "../middleware/auth.js";
@@ -34,6 +36,9 @@ function createDbState(input: {
   agent: { id: string; companyId: string; status?: string };
   agentKey?: { id: string; agentId: string; companyId: string; keyHash: string; responsibleUserId?: string | null };
   run?: { id: string; companyId: string; agentId: string; responsibleUserId?: string | null };
+  boardKey?: { id: string; userId: string; keyHash: string };
+  boardUser?: { id: string; name: string; email: string };
+  membership?: { companyId: string; membershipRole: string; status: string };
 }) {
   const activity: Array<Record<string, unknown>> = [];
   const agentRow = {
@@ -61,12 +66,31 @@ function createDbState(input: {
       }
     : null;
 
+  const boardKeyRow = input.boardKey
+    ? {
+        id: input.boardKey.id,
+        userId: input.boardKey.userId,
+        keyHash: input.boardKey.keyHash,
+        revokedAt: null,
+        expiresAt: null,
+      }
+    : null;
+  const boardUserRow = input.boardUser
+    ? {
+        id: input.boardUser.id,
+        name: input.boardUser.name,
+        email: input.boardUser.email,
+      }
+    : null;
+
   const db = {
     select: () =>
       createSelectChain((table) => {
-        if (table === boardApiKeys) return [];
+        if (table === boardApiKeys) return boardKeyRow ? [boardKeyRow] : [];
         if (table === agentApiKeys) return keyRow ? [keyRow] : [];
         if (table === agents) return [agentRow];
+        if (table === authUsers) return boardUserRow ? [boardUserRow] : [];
+        if (table === companyMemberships) return input.membership ? [input.membership] : [];
         if (table === heartbeatRuns) return runRow ? [runRow] : [];
         return [];
       }),
@@ -100,6 +124,9 @@ function createApp(db: any, deploymentMode: "authenticated" | "local_trusted" = 
     }),
   );
   app.get("/actor", (req, res) => {
+    res.json(req.actor);
+  });
+  app.get("/health", (req, res) => {
     res.json(req.actor);
   });
   app.get("/companies/:companyId/protected", (req, res) => {
@@ -172,16 +199,89 @@ describe("agent auth middleware", () => {
     else process.env.PAPERCLIP_INSTANCE_ID = originalInstanceId;
   });
 
-  it("keeps header-less local requests as the implicit board actor with their run id", async () => {
+  it("keeps header-less local requests on public routes as the implicit board actor with their run id", async () => {
     const runId = randomUUID();
     const { db } = createDbState({ agent: { id: randomUUID(), companyId: randomUUID() } });
 
     const res = await request(createApp(db, "local_trusted"))
-      .get("/actor")
+      .get("/health")
       .set("X-Paperclip-Run-Id", runId);
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ type: "board", userId: "local-board", runId });
+  });
+
+  it("rejects a no-auth GET on an issue route with 401 in local_trusted mode", async () => {
+    const { db } = createDbState({ agent: { id: randomUUID(), companyId: randomUUID() } });
+
+    const res = await request(createApp(db, "local_trusted"))
+      .get("/companies/company-1/issues/issue-1");
+
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe("Agent or board credentials required for local API access");
+  });
+
+  it("rejects a no-auth PATCH on an issue route with 401 in local_trusted mode", async () => {
+    const { db } = createDbState({ agent: { id: randomUUID(), companyId: randomUUID() } });
+
+    const res = await request(createApp(db, "local_trusted"))
+      .patch("/companies/company-1/issues/issue-1")
+      .send({ title: "should not write" });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe("Agent or board credentials required for local API access");
+  });
+
+  it("keeps browser-originated local requests as the implicit board actor on issue routes", async () => {
+    const { db } = createDbState({ agent: { id: randomUUID(), companyId: randomUUID() } });
+
+    const res = await request(createApp(db, "local_trusted"))
+      .get("/companies/company-1/issues/issue-1")
+      .set("Origin", "http://127.0.0.1:3100");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: "issue-1", readable: true });
+  });
+
+  it("serves a valid agent JWT on an issue read in local_trusted mode", async () => {
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    const runId = randomUUID();
+    const issueId = randomUUID();
+    const { db } = createDbState({
+      agent: { id: agentId, companyId },
+      run: { id: runId, companyId, agentId, responsibleUserId: "user-claim" },
+      boardUser: { id: "user-claim", name: "Claim User", email: "claim@example.com" },
+      membership: { companyId, membershipRole: "owner", status: "active" },
+    });
+    const token = createLocalAgentJwt(agentId, companyId, "codex_local", runId, "user-claim");
+
+    const res = await request(createApp(db, "local_trusted"))
+      .get(`/companies/${companyId}/issues/${issueId}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Paperclip-Run-Id", runId);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: issueId, readable: true });
+  });
+
+  it("serves a board API key on an issue read in local_trusted mode", async () => {
+    const companyId = randomUUID();
+    const issueId = randomUUID();
+    const token = "pcp_test_board_key";
+    const { db } = createDbState({
+      agent: { id: randomUUID(), companyId: randomUUID() },
+      boardKey: { id: randomUUID(), userId: "board-user-1", keyHash: hashToken(token) },
+      boardUser: { id: "board-user-1", name: "Board User", email: "board@example.com" },
+      membership: { companyId, membershipRole: "owner", status: "active" },
+    });
+
+    const res = await request(createApp(db, "local_trusted"))
+      .get(`/companies/${companyId}/issues/${issueId}`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: issueId, readable: true });
   });
 
   it.each([

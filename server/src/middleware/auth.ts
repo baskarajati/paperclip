@@ -203,21 +203,74 @@ interface ActorMiddlewareOptions {
   resolveSession?: (req: Request) => Promise<BetterAuthSessionResult | null>;
 }
 
+/**
+ * Public surface of a local-trusted instance. These paths may keep the
+ * implicit board actor in `local_trusted` mode without credentials: health,
+ * the pre-login web UI auth endpoints, onboarding/bootstrapping (bootstrap
+ * claim, board-claim, invites, cli-auth), the OpenAPI spec, and the static UI
+ * bundle itself. Every other `/api` route carries agent or issue state and
+ * requires a credential unless the request is browser-attributable (see
+ * {@link isBrowserAttributableRequest}).
+ */
+function isLocalTrustedPublicPath(path: string): boolean {
+  // Static UI, assets and vite-dev surfaces (the board web UI before login).
+  if (
+    path === "/" ||
+    path.startsWith("/assets/") ||
+    path.startsWith("/favicon.") ||
+    path.startsWith("/@fs/") ||
+    path.startsWith("/@id/") ||
+    path.startsWith("/@react-refresh") ||
+    path.startsWith("/@vite/") ||
+    path.startsWith("/node_modules/") ||
+    path.startsWith("/src/")
+  ) {
+    return true;
+  }
+  const segments = path.split("/").filter(Boolean);
+  const apiSegments = segments[0] === "api" ? segments.slice(1) : segments;
+  const firstSegment = apiSegments[0];
+  if (!firstSegment) return true;
+  return (
+    firstSegment === "health" ||
+    firstSegment === "auth" ||
+    firstSegment === "bootstrap" ||
+    firstSegment === "board-claim" ||
+    firstSegment === "invites" ||
+    firstSegment === "cli-auth" ||
+    firstSegment.startsWith("openapi")
+  );
+}
+
+/**
+ * Whether a request can be attributed to the board web UI running in a
+ * browser. The UI is served from the same origin and never sends bearer
+ * credentials in `local_trusted` mode; it is identified by browser-only
+ * headers (Origin, Referer, Sec-Fetch-*, the UI's observability headers) or
+ * a cookie jar. This is the board-workflow carve-out, not a security
+ * boundary: a local process can spoof these headers, so agent/issue routes
+ * still require a real credential from any non-browser caller.
+ */
+function isBrowserAttributableRequest(req: Request): boolean {
+  return Boolean(
+    req.header("origin") ||
+      req.header("referer") ||
+      req.header("sec-fetch-site") ||
+      req.header("sec-fetch-mode") ||
+      req.header("sec-fetch-dest") ||
+      req.header("sec-fetch-user") ||
+      req.header("x-paperclip-tab-visible") ||
+      req.header("x-paperclip-route") ||
+      req.header("cookie"),
+  );
+}
+
+const LOCAL_TRUSTED_NO_CREDENTIAL_MESSAGE =
+  "Agent or board credentials required for local API access";
+
 export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHandler {
   const boardAuth = boardAuthService(db);
   return async (req, _res, next) => {
-    req.actor =
-      opts.deploymentMode === "local_trusted"
-        ? {
-            type: "board",
-            userId: "local-board",
-            userName: "Local Board",
-            userEmail: null,
-            isInstanceAdmin: true,
-            source: "local_implicit",
-          }
-        : { type: "none", source: "none" };
-
     const runIdHeader = req.header("x-paperclip-run-id");
 
     const authHeader = req.header("authorization");
@@ -269,6 +322,24 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
           return;
         }
       }
+      if (opts.deploymentMode === "local_trusted") {
+        if (isLocalTrustedPublicPath(req.path) || isBrowserAttributableRequest(req)) {
+          req.actor = {
+            type: "board",
+            userId: "local-board",
+            userName: "Local Board",
+            userEmail: null,
+            isInstanceAdmin: true,
+            source: "local_implicit",
+            ...(runIdHeader ? { runId: runIdHeader } : {}),
+          };
+          next();
+          return;
+        }
+        next(unauthorized(LOCAL_TRUSTED_NO_CREDENTIAL_MESSAGE));
+        return;
+      }
+      req.actor = { type: "none", source: "none" };
       if (runIdHeader) req.actor.runId = runIdHeader;
       next();
       return;

@@ -94,10 +94,12 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     const first = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Prepare release", idempotencyKey: "run-1:prepare-release" })
       .expect(201);
     const replay = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({
         parentId: parent.id,
         title: "Different retry payload",
@@ -141,6 +143,7 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     const recreated = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Expired retry creates new work", idempotencyKey })
       .expect(201);
 
@@ -161,10 +164,12 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     const first = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Create   a single PR" })
       .expect(201);
     const duplicate = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "  create a SINGLE pr  " })
       .expect(200);
 
@@ -183,9 +188,11 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
     const [keyed, titleOnly] = await Promise.all([
       request(app)
         .post(`/api/companies/${companyId}/issues`)
+        .set("Origin", "http://127.0.0.1:3100")
         .send({ parentId: parent.id, title: "Coordinate launch", idempotencyKey: "run-2:coordinate-launch" }),
       request(app)
         .post(`/api/companies/${companyId}/issues`)
+        .set("Origin", "http://127.0.0.1:3100")
         .send({ parentId: parent.id, title: "Coordinate launch" }),
     ]);
 
@@ -202,6 +209,7 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     const replay = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Different title", idempotencyKey: "run-2:coordinate-launch" })
       .expect(200);
     expect(replay.body).toMatchObject({
@@ -218,10 +226,12 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     const first = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Investigate incident" })
       .expect(201);
     const duplicate = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Investigate incident", allowDuplicate: true })
       .expect(201);
 
@@ -277,10 +287,12 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     const recreatedOld = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Retry old work" })
       .expect(201);
     const recreatedClosed = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ parentId: parent.id, title: "Retry closed work" })
       .expect(201);
 
@@ -314,6 +326,7 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     const response = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .set("X-Paperclip-Run-Id", runId)
       .send({ parentId: parent.id, title: "Attributed create" })
       .expect(201);

@@ -157,6 +157,7 @@ describeEmbeddedPostgres("issue create onboarding first-task routes", () => {
 
     const created = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ title: "Get started", onboardingFirstTask: true, assigneeAgentId: agentId })
       .expect(201);
 
@@ -188,6 +189,7 @@ describeEmbeddedPostgres("issue create onboarding first-task routes", () => {
 
     const created = await request(app)
       .post(`/api/companies/${companyId}/issues`)
+      .set("Origin", "http://127.0.0.1:3100")
       .send({ title: "Race loser", onboardingFirstTask: true, assigneeAgentId: agentId })
       .expect(201);
 
@@ -208,6 +210,7 @@ describeEmbeddedPostgres("issue create onboarding first-task routes", () => {
       ["Kick off A", "Kick off B", "Kick off C"].map((title) =>
         request(app)
           .post(`/api/companies/${companyId}/issues`)
+          .set("Origin", "http://127.0.0.1:3100")
           .send({ title, onboardingFirstTask: true }),
       ),
     );
